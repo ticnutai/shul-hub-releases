@@ -1,0 +1,38 @@
+# מעתיק את קובצי ההתקנה מהאתר לכאן, רק כשהם השתנו. לא צריך שום מפתח סודי.
+name: עדכון קובצי ההתקנה
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sync
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          curl -fsSL --retry 3 https://shul-hub.lovable.app/app.apk -o out/shul-hub-phone.apk
+          curl -fsSL --retry 3 https://shul-hub.lovable.app/tv.apk -o out/shul-hub-tv.apk
+          # קובץ התקנה תקין הוא ארכיון עם רשימת הרכיבים של אנדרואיד; דף שגיאה לא יעבור
+          for f in out/*.apk; do unzip -l "$f" | grep -q AndroidManifest.xml; done
+          (cd out && sha256sum *.apk) > new.txt
+          changed=0; cmp -s new.txt checksums.txt || changed=1
+          if [ "$changed" = 1 ]; then
+            gh release create "apps-$(date -u +%Y%m%d-%H%M%S)" out/*.apk --latest \
+              --title "אפליקציות $(date -u +%d.%m.%Y)" \
+              --notes "קובצי התקנה לאנדרואיד: טלפון וטלוויזיה."
+          fi
+          # שמירה אחת לפחות בחודש, אחרת גיטהאב מפסיק את הבדיקה הקבועה אחרי 60 יום
+          age=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          if [ "$changed" = 1 ] || [ "$age" -ge 25 ]; then
+            mv new.txt checksums.txt; date -u +%Y-%m-%d > last-check.txt
+            git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add checksums.txt last-check.txt; git commit -m "עדכון קובצי ההתקנה"; git push
+          fi
